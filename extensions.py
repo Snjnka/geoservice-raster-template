@@ -3,51 +3,28 @@ import numpy as np                                                          # М
 import pandas as pd                                                         # Таблица пикселей и сводка по поясам.
 
 
-NAME = "Плотность границ и длина береговой линии"
-WATER = "вода"
+NAME = "Мелкие пятна классов"                                             # Название функции в сервисе.
+MAX_KM2 = 0.01                                                            # Мелкое пятно – меньше 0,01 км² (1 га, около 11 пикселей 30 м).
 
 
 def extension(maps, card, result):
-    """Длина границ между классами на 1 км² области и длина береговой линии – за каждый период."""
-    side_km = result["pixel_km2"] ** 0.5
-    water = card["classes"].index(WATER)
-    table = []
+    """Для каждого класса последнего периода – число пятен меньше MAX_KM2 и доля площади класса в них."""
+    period = sorted(maps, key=str)[-1]                                    # Последний период.
+    side = result["pixel_km2"] ** 0.5 * 1000                              # Сторона пикселя, м.
+    rows = []                                                             # Строка на каждый класс.
+    for code, name in enumerate(card["classes"]):                         # Каждый класс.
+        mask = (maps[period] == code).astype("uint8")                     # Маска класса.
+        polygons = [shape(g) for g, _ in shapes(mask, mask=mask == 1, transform=Affine(side, 0, 0, 0, -side, 0))]  # Связные области класса – полигоны.
+        km2 = gpd.GeoSeries(polygons).area / 1e6                          # Площадь каждого пятна, км².
+        small = km2[km2 < MAX_KM2]                                        # Мелкие пятна.
+        rows.append({"класс": name, "мелких пятен": len(small),           # Строка таблицы.
+                     "доля площади класса в них, %": round(100 * small.sum() / max(km2.sum(), 1e-9), 1)})
+    table = pd.DataFrame(rows)                                            # Таблица классов.
+    worst = table.loc[table["доля площади класса в них, %"].idxmax()]     # Класс с наибольшей долей.
+    text = f"Больше всего площади в мелких пятнах у класса «{worst['класс']}»: {worst['доля площади класса в них, %']} %"  # Краткий вывод.
+    return {"name": NAME, "table": rows, "text": text.replace(".", ",")}  # Результат функции для сервиса.
 
-    for period in sorted(maps, key=str):
-        m = maps[period]
-        pairs = [
-            (m[:, 1:], m[:, :-1]),
-            (m[1:, :], m[:-1, :])
-        ]
 
-        edges = sum(
-            ((a != b) & (a >= 0) & (b >= 0)).sum()
-            for a, b in pairs
-        )
-
-        coast = sum(
-            (((a == water) != (b == water)) & (a >= 0) & (b >= 0)).sum()
-            for a, b in pairs
-        )
-
-        area = (m >= 0).sum() * result["pixel_km2"]
-
-        table.append({
-            "период": str(period),
-            "границ, км на 1 км²": round(float(edges * side_km / area), 1),
-            "береговая линия, км": round(float(coast * side_km), 1)
-        })
-
-    last = table[-1]
-
-    text = (
-        f"Плотность границ классов в периоде {last['период']}: "
-        f"{last['границ, км на 1 км²']} км на 1 км², "
-        f"береговая линия – {last['береговая линия, км']} км"
-    )
-
-    return {
-        "name": NAME,
-        "table": table,
-        "text": text.replace(".", ",")
-    }
+sample = extension(*r_inputs)                                             # Образец на данных расчёта.
+print(sample["text"])                                                     # Краткий вывод.
+pd.DataFrame(sample["table"])        
